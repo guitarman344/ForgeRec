@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ForgeRec</title>
+<meta name="description" content="Registra il gioco con audio e voce, dal browser. Record your game with audio and voice, in the browser.">
+<script>
+let LG0; try { LG0 = localStorage.getItem('forgerec-lang'); } catch (e) {} LG0 ||= navigator.language.startsWith('it') ? 'it' : 'en';
+window.ALEXTECH = { app: 'ForgeRec', author: 'Alessandro Vignoli', a: '#ff7a2e', b: '#ff5147', c: '#69d19a', lang: LG0 };
+</script>
+<style>
+:root{color-scheme:dark;--bg:#14171a;--panel:#1e2327;--line:#363e44;--text:#eef1f2;--dim:#a3adb3;--rec:#ff5147;--ok:#69d19a}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{width:100%;max-width:460px}
+h1{font-size:22px;margin:0 0 16px}
+#lang{float:right;width:auto;margin-top:-50px}
+#time{font-size:60px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
+body.rec #time{color:var(--rec)}
+#status{color:var(--dim);margin:4px 0 20px;min-height:1.45em}
+.row{display:grid;grid-template-columns:1fr 130px;gap:6px 16px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.row label{display:flex;gap:10px;align-items:center}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--ok)}
+input[type=range]{width:100%;accent-color:var(--ok)}
+select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+.meter{grid-column:1/-1;height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--ok)}
+.btns{display:flex;gap:10px;margin-top:18px}
+button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:10px;padding:14px 18px;background:var(--panel);color:var(--text);cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #8ab8ff;outline-offset:2px}
+#go{flex:1;background:var(--rec);border-color:var(--rec);color:#1c0503}
+#msg{margin-top:18px;padding:14px;border:1px solid #d9a441;border-radius:10px}
+#msg button{margin:12px 8px 0 0;padding:9px 14px}
+footer{margin-top:28px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:13px}
+footer p{margin:4px 0}footer a{color:inherit}
+video{width:100%;margin-top:18px;border-radius:10px;background:#000}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<script src="alextech-intro.js"></script>
+<main>
+  <h1>ForgeRec</h1>
+  <select id="lang" aria-label="Lingua / Language"><option value="it">Italiano</option><option value="en">English</option></select>
+  <div id="time">00:00:00</div>
+  <div id="status" role="status">Pronto.</div>
+
+  <div class="row">
+    <label><input type="checkbox" id="useGame" checked> <span data-en="Game audio">Audio del gioco</span></label>
+    <input type="range" id="volGame" min="0" max="1.5" step="0.05" value="0.8" aria-label="Volume del gioco" data-en-aria="Game volume">
+    <div class="meter"><i id="mGame"></i></div>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="useMic"> <span data-en="My voice">La mia voce</span></label>
+    <input type="range" id="volMic" min="0" max="2" step="0.05" value="1" aria-label="Volume della voce" data-en-aria="Voice volume">
+    <div class="meter"><i id="mMic"></i></div>
+  </div>
+  <div class="row">
+    <label for="quality" data-en="Quality">Qualità</label>
+    <select id="quality">
+      <option value="720">720p</option>
+      <option value="1080" selected>1080p</option>
+      <option value="1440">1440p</option>
+    </select>
+  </div>
+
+  <div class="row">
+    <label for="format" data-en="Format">Formato</label>
+    <select id="format">
+      <option value="mp4" selected>MP4</option>
+      <option value="webm">WebM</option>
+    </select>
+  </div>
+
+  <div class="btns">
+    <button id="go">Registra</button>
+    <button id="pause" hidden>Pausa</button>
+  </div>
+  <div id="msg" role="alert" hidden></div>
+  <video id="preview" muted playsinline hidden></video>
+  <video id="play" controls hidden></video>
+  <div class="btns"><button id="wav" hidden data-en="Save audio only (WAV)">Salva solo l'audio (WAV)</button></div>
+  <footer>
+    <p><span data-en="An">Un progetto</span> <a href="https://alextech.ai" target="_blank" rel="noopener">AlexTech.ai</a><span data-en=" project">.</span></p>
+    <p>© 2026 Alessandro Vignoli · AlexTech · <a href="https://github.com/guitarman344/ForgeRec" target="_blank" rel="noopener">AGPL 3.0</a></p>
+  </footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const BITRATE = {720: 10e6, 1080: 18e6, 1440: 30e6};
+let S = null, url = null;
+
+let lang = navigator.language.startsWith('it') ? 'it' : 'en';
+try { lang = localStorage.getItem('forgerec-lang') || lang; } catch (e) {}
+const L = p => Array.isArray(p) ? p[lang === 'it' ? 0 : 1] : p;
+let lastStatus = ['Pronto.', 'Ready.'];
+function status(p){ lastStatus = p; $('status').textContent = L(p); }
+function message(p, buttons = []){
+  const box = $('msg');
+  box.hidden = !p && !buttons.length;
+  box.textContent = '';
+  if (p) { const t = document.createElement('span'); t.dataset.it = p[0]; t.dataset.en = p[1]; t.textContent = L(p); box.append(t); }
+  if (p && buttons.length) box.append(document.createElement('br'));
+  for (const [label, fn] of buttons){
+    const b = document.createElement('button');
+    b.dataset.it = label[0]; b.dataset.en = label[1]; b.textContent = L(label); b.onclick = fn; box.append(b);
+  }
+}
+function translate(){
+  document.documentElement.lang = lang; $('lang').value = lang;
+  for (const e of document.querySelectorAll('[data-en]')) {
+    e.dataset.it ??= e.textContent;
+    e.textContent = e.dataset[lang];
+  }
+  for (const e of document.querySelectorAll('[data-en-aria]')) {
+    e.dataset.itAria ??= e.getAttribute('aria-label');
+    e.setAttribute('aria-label', lang === 'it' ? e.dataset.itAria : e.dataset.enAria);
+  }
+  const rec = S?.rec;
+  $('go').textContent = L(rec ? ['Ferma e salva', 'Stop and save'] : ['Registra', 'Record']);
+  $('pause').textContent = L(rec?.state === 'paused' ? ['Riprendi', 'Resume'] : ['Pausa', 'Pause']);
+  if (rec) document.title = L(['● Registrazione', '● Recording']);
+  status(lastStatus);
+}
+function lock(on){ for (const i of ['useGame','useMic','quality','format']) $(i).disabled = on; }
+function pickType(){
+  const mp4 = ['640033','64002A','4D0033'].map(p => `video/mp4;codecs=avc1.${p},mp4a.40.2`).concat('video/mp4;codecs=avc1.640033,opus');
+  const webm = ['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return ($('format').value === 'webm' ? [...webm, ...mp4] : [...mp4, ...webm]).find(t => MediaRecorder.isTypeSupported(t)) || '';
+}
+function release(s){
+  if (!s) return;
+  cancelAnimationFrame(s.raf);
+  for (const st of [s.screen, s.mic]) st?.getTracks().forEach(t => t.stop());
+  s.ctx?.close().catch(() => {});
+  $('mGame').style.width = $('mMic').style.width = 0;
+}
+function reset(){
+  release(S); S = null; lock(false);
+  $('preview').hidden = true; $('preview').srcObject = null;
+  document.body.classList.remove('rec');
+  $('go').textContent = L(['Registra', 'Record']); $('go').disabled = false; $('pause').hidden = true;
+  document.title = 'ForgeRec';
+}
+
+async function prepare(){
+  message(''); $('play').hidden = true; $('wav').hidden = true;
+  if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder)
+    return message(['Questo browser non può registrare lo schermo. Apri la pagina con Chrome sul Mac.', 'This browser cannot record the screen. Open the page in Chrome on a Mac.']);
+  const s = S = {ctx: new AudioContext({sampleRate: 48000}), chunks: []};
+  lock(true); $('go').disabled = true;
+  status(['Nella finestra di Chrome apri Schermo intero e clicca il monitor del gioco.', "In Chrome's window open Entire screen and click the game's monitor."]);
+  const h = +$('quality').value, problems = [];
+  try {
+    s.screen = await navigator.mediaDevices.getDisplayMedia({
+      video: {displaySurface: 'monitor', height: {ideal: h}, width: {ideal: Math.round(h * 16 / 9)}, frameRate: {ideal: 60}},
+      audio: $('useGame').checked ? {echoCancellation: false, noiseSuppression: false, autoGainControl: false} : false,
+      systemAudio: $('useGame').checked ? 'include' : 'exclude',
+      windowAudio: $('useGame').checked ? 'system' : 'exclude',
+      selfBrowserSurface: 'exclude',
+      monitorTypeSurfaces: 'include'
+    });
+  } catch (e) {
+    reset(); status(['Pronto.', 'Ready.']);
+    return message(['Registrazione non avviata. Se non hai annullato tu, controlla in Impostazioni di Sistema > Privacy e sicurezza > Registrazione schermo che Chrome sia attivo, poi riavvia Chrome.', 'Recording did not start. If you did not cancel, check in System Settings > Privacy & Security > Screen Recording that Chrome is enabled, then restart Chrome.']);
+  }
+  if ($('useGame').checked && !s.screen.getAudioTracks().length)
+    problems.push(["Manca l'audio del gioco: riprova scegliendo Schermo intero e attivando l'audio nella finestra di Chrome.", "Game audio is missing: try again, choose Entire screen and turn on audio in Chrome's window."]);
+  if ($('useMic').checked) {
+    try { s.mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}}); }
+    catch (e) { problems.push(['Manca la voce: il microfono non è disponibile o non è autorizzato.', 'Your voice is missing: the microphone is unavailable or not allowed.']); }
+  }
+  if (S !== s) return;
+  $('play').src = ''; $('preview').srcObject = new MediaStream(s.screen.getVideoTracks());
+  $('preview').hidden = false; $('preview').play().catch(() => {});
+  s.screen.getVideoTracks()[0].onended = () => { reset(); message(''); status(['Condivisione chiusa. Premi Registra per riprovare.', 'Sharing stopped. Press Record to try again.']); };
+  status(["Controlla l'anteprima: è il monitor giusto?", 'Check the preview: is this the right monitor?']);
+  message(problems.length ? [0, 1].map(i => problems.map(p => p[i]).join(' ')) : null, [
+    [['Sì, registra', 'Yes, record'], () => { message(''); start(s); }],
+    [['Cambia monitor', 'Change monitor'], () => { reset(); prepare(); }],
+    [['Annulla', 'Cancel'], () => { reset(); message(''); status(['Pronto.', 'Ready.']); }]]);
+}
+
+function start(s){
+  const video = s.screen.getVideoTracks()[0];
+  if (video.readyState === 'ended') { reset(); return message(['La condivisione dello schermo si è chiusa. Riprova.', 'Screen sharing stopped. Try again.']); }
+  $('preview').hidden = true; $('preview').srcObject = null;
+  video.contentHint = 'motion';
+  const out = s.ctx.createMediaStreamDestination(), limiter = s.ctx.createDynamicsCompressor();
+  limiter.threshold.value = -3; limiter.ratio.value = 20; limiter.knee.value = 0; limiter.attack.value = .002;
+  limiter.connect(out);
+  s.meters = [];
+  const add = (tracks, slider, bar) => {
+    if (!tracks?.length) return;
+    const gain = s.ctx.createGain(), an = s.ctx.createAnalyser();
+    s.ctx.createMediaStreamSource(new MediaStream(tracks)).connect(gain);
+    gain.gain.value = +$(slider).value; gain.connect(limiter); gain.connect(an);
+    $(slider).oninput = () => gain.gain.value = +$(slider).value;
+    s.meters.push([an, $(bar), new Float32Array(an.fftSize)]);
+  };
+  add(s.screen.getAudioTracks(), 'volGame', 'mGame');
+  add(s.mic?.getAudioTracks(), 'volMic', 'mMic');
+  s.ctx.resume();
+
+  const tracks = s.meters.length ? [video, ...out.stream.getAudioTracks()] : [video];
+  try {
+    s.rec = new MediaRecorder(new MediaStream(tracks), {mimeType: pickType(), videoBitsPerSecond: BITRATE[$('quality').value], audioBitsPerSecond: 192000});
+    s.rec.ondataavailable = e => { if (e.data.size) s.chunks.push(e.data); };
+    s.hasAudio = s.meters.length > 0;
+    s.rec.onstop = () => finish(s);
+    s.rec.onerror = () => { s.failed = true; };
+    s.rec.start(1000);
+  } catch (e) { reset(); status(['Pronto.', 'Ready.']); return message(['Chrome non è riuscito ad avviare la registrazione: ' + e.message, 'Chrome could not start recording: ' + e.message]); }
+  video.onended = stop;
+  s.elapsed = 0; s.since = performance.now();
+  document.body.classList.add('rec');
+  $('go').textContent = L(['Ferma e salva', 'Stop and save']); $('go').disabled = false;
+  $('pause').textContent = L(['Pausa', 'Pause']); $('pause').hidden = false;
+  status(['Sto registrando. Lascia aperta questa scheda e vai a giocare.', 'Recording. Keep this tab open and go play.']);
+  document.title = L(['● Registrazione', '● Recording']);
+  tick(s);
+}
+function seconds(s){ return (s.elapsed + (s.since ? performance.now() - s.since : 0)) / 1000; }
+function clock(t){ t = Math.floor(t); return [t / 3600, t / 60 % 60, t % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':'); }
+function tick(s){
+  $('time').textContent = clock(seconds(s));
+  for (const [an, bar, buf] of s.meters) {
+    an.getFloatTimeDomainData(buf);
+    let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
+    bar.style.width = Math.min(100, Math.sqrt(p) * 100) + '%';
+  }
+  s.raf = requestAnimationFrame(() => tick(s));
+}
+function stop(){
+  if (S?.rec && S.rec.state !== 'inactive') { $('go').disabled = true; status(['Salvo il video.', 'Saving the video.']); S.rec.stop(); }
+}
+function finish(s){
+  if (s.since) { s.elapsed += performance.now() - s.since; s.since = 0; }
+  const len = clock(seconds(s)), type = s.rec.mimeType, blob = new Blob(s.chunks, {type: type.split(';')[0]});
+  const failed = s.failed;
+  reset(); $('time').textContent = len;
+  if (!blob.size) { status(['Pronto.', 'Ready.']); return message(['Il video è vuoto. Riprova la registrazione.', 'The video is empty. Record again.']); }
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(blob);
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  const name = `ForgeRec ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+  const save = () => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); };
+  save();
+  $('play').src = url; $('play').hidden = false;
+  const webm = type.includes('webm');
+  const standard = !webm && /avc1/.test(type) && (!s.hasAudio || /mp4a/.test(type));
+  const format = webm ? ['WebM', 'WebM'] : standard ? Array(2).fill(s.hasAudio ? 'MP4, H.264 + AAC' : 'MP4, H.264') : ['MP4, audio non standard', 'MP4, non-standard audio'];
+  $('wav').hidden = !s.hasAudio; $('wav').onclick = () => saveWav(blob, name.replace(/\.\w+$/, '.wav'));
+  const mb = Math.max(1, Math.round(blob.size / 1e6));
+  status([`Video pronto (${format[0]}, ${mb} MB). Lo trovi nei Download.`, `Video ready (${format[1]}, ${mb} MB). It is in your Downloads.`]);
+  if (!standard && !failed && $('format').value === 'mp4') message(['Questo browser non ha salvato in MP4 con audio AAC: alcuni programmi potrebbero non aprire il file o non sentire l\'audio. Usa una versione aggiornata di Chrome sul Mac.', 'This browser did not save MP4 with AAC audio: some programs may not open the file or may play it without sound. Use an up-to-date Chrome on Mac.']);
+  if (failed) message(['La registrazione si è interrotta per un errore. Ho salvato la parte già registrata.', 'Recording stopped because of an error. The part recorded so far was saved.'], [[['Salva di nuovo', 'Save again'], save]]);
+}
+async function saveWav(blob, name){
+  $('wav').disabled = true; status(['Preparo il file audio.', 'Preparing the audio file.']);
+  const ctx = new AudioContext({sampleRate: 48000});
+  try {
+    const a = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const ch = a.numberOfChannels, n = a.length, data = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const text = (o, t) => [...t].forEach((c, i) => data.setUint8(o + i, c.charCodeAt(0)));
+    text(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); text(8, 'WAVEfmt ');
+    data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
+    data.setUint32(24, a.sampleRate, true); data.setUint32(28, a.sampleRate * ch * 2, true);
+    data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true); text(36, 'data'); data.setUint32(40, n * ch * 2, true);
+    for (let c = 0; c < ch; c++) {
+      const samples = a.getChannelData(c);
+      for (let i = 0; i < n; i++) data.setInt16(44 + (i * ch + c) * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([data], {type: 'audio/wav'})); link.download = name; link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    status(['Audio salvato nei Download.', 'Audio saved to Downloads.']);
+  } catch (e) { status(['Non sono riuscito a estrarre l\'audio: la registrazione potrebbe essere troppo lunga.', 'Could not extract the audio: the recording may be too long.']); }
+  ctx.close(); $('wav').disabled = false;
+}
+$('go').onclick = () => S?.rec ? stop() : prepare();
+$('pause').onclick = () => {
+  const s = S; if (!s?.rec) return;
+  if (s.rec.state === 'recording') {
+    s.rec.pause(); s.elapsed += performance.now() - s.since; s.since = 0;
+    $('pause').textContent = L(['Riprendi', 'Resume']); status(['In pausa.', 'Paused.']);
+  } else {
+    s.rec.resume(); s.since = performance.now();
+    $('pause').textContent = L(['Pausa', 'Pause']); status(['Sto registrando.', 'Recording.']);
+  }
+};
+$('lang').onchange = () => {
+  lang = $('lang').value;
+  try { localStorage.setItem('forgerec-lang', lang); } catch (e) {}
+  translate();
+  for (const e of $('msg').children) if (e.dataset.it) e.textContent = e.dataset[lang];
+};
+translate();
+addEventListener('beforeunload', e => { if (S?.rec) e.preventDefault(); });
+</script>
+</body>
+</html>
