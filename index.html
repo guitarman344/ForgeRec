@@ -234,9 +234,16 @@ function tick(s){
   s.raf = requestAnimationFrame(() => tick(s));
 }
 function stop(){
-  if (S?.rec && S.rec.state !== 'inactive') { $('go').disabled = true; status(['Salvo il video.', 'Saving the video.']); S.rec.stop(); }
+  const s = S;
+  if (!s?.rec || s.stopping) return;
+  s.stopping = true; $('go').disabled = true; $('pause').hidden = true; status(['Salvo il video.', 'Saving the video.']);
+  // Chrome a volte non conferma la chiusura: dopo 5 secondi salvo comunque i pezzi già registrati.
+  s.watchdog = setTimeout(() => { s.failed = true; finish(s); }, 5000);
+  try { if (s.rec.state !== 'inactive') s.rec.stop(); } catch (e) { s.failed = true; finish(s); }
 }
 function finish(s){
+  if (s.done || S !== s) return;
+  s.done = true; clearTimeout(s.watchdog);
   if (s.since) { s.elapsed += performance.now() - s.since; s.since = 0; }
   const len = clock(seconds(s)), type = s.rec.mimeType, blob = new Blob(s.chunks, {type: type.split(';')[0]});
   const failed = s.failed;
